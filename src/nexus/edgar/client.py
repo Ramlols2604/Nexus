@@ -1,4 +1,6 @@
+import json
 import time
+from dataclasses import dataclass
 
 import requests
 
@@ -7,6 +9,18 @@ from nexus.edgar import cache
 
 MIN_GAP = 0.2
 MAX_RETRIES = 3
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
+ARCHIVES_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{file}"
+FORM4_TYPES = ("4", "4/A")
+
+
+@dataclass
+class Filing:
+    cik: str
+    accession: str
+    form: str
+    filed_at: str
+    primary_doc: str
 
 
 class EdgarClient:
@@ -45,3 +59,20 @@ class EdgarClient:
             response.raise_for_status()
             cache.write(url, response.text, self.cache_dir)
             return response.text
+
+    def list_form4_filings(self, cik):
+        cik = str(cik).zfill(10)
+        data = json.loads(self.get(SUBMISSIONS_URL.format(cik=cik)))
+        # Older filings live in filings.files pages. Skipped for now.
+        recent = data["filings"]["recent"]
+        rows = zip(recent["accessionNumber"], recent["form"], recent["filingDate"],
+                   recent["primaryDocument"])
+        return [Filing(cik, accession, form, filed_at, primary_doc)
+                for accession, form, filed_at, primary_doc in rows if form in FORM4_TYPES]
+
+
+def filing_xml_url(filing):
+    # primaryDocument can start with an xsl folder, which serves rendered HTML
+    file = filing.primary_doc.split("/")[-1]
+    return ARCHIVES_URL.format(cik=filing.cik.lstrip("0"),
+                               accession=filing.accession.replace("-", ""), file=file)
